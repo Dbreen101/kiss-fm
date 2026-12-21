@@ -247,3 +247,6 @@ body.plain .lcd-info { flex-basis: 100%; }
   .keys b { font-size: 18px; }
 }
 @media (max-width: 760px) { .poster { background-position: center top; } }
+
+/* Mixcloud's sound can't be reached by the set's own controls: dim them while one of its shows is on */
+body.cloud .knobs, body.cloud .switches { opacity: 0.3; pointer-events: none; transition: opacity 0.3s; }

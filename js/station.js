@@ -7,8 +7,8 @@
 // December, as far as the collection allows. The YEAR knob narrows it to one
 // year; the POSITION knob moves about inside the recording that is playing.
 
-import { longDate } from './papers.js?v=1221n';
-import { createStatic } from './static.js?v=1221n';
+import { longDate } from './papers.js?v=1221o';
+import { createStatic } from './static.js?v=1221o';
 
 const $ = (id) => document.getElementById(id);
 const HOME = 987;            // 98.7, in tenths of a MHz
@@ -85,7 +85,8 @@ const set = {
   year: Number(localStorage.getItem('boombox-year')) || 0,
   only: localStorage.getItem('kiss-only') === '1',   // the "Kiss FM only" button
   volume: Number(localStorage.getItem('boombox-volume') ?? 0.8),
-  tone: 0.5,
+  bass: Number(localStorage.getItem('boombox-bass') ?? 0.5),
+  treble: Number(localStorage.getItem('boombox-treble') ?? 0.5),
   balance: 0.5,
 };
 let current = null;  // { show, part } that is playing
@@ -184,18 +185,24 @@ function startEngine() {
     const mix = ctx.createGain();
     const bass = ctx.createBiquadFilter();
     bass.type = 'lowshelf';
-    bass.frequency.value = 220;
+    bass.frequency.value = 200;
     const treble = ctx.createBiquadFilter();
     treble.type = 'highshelf';
-    treble.frequency.value = 2800;
+    treble.frequency.value = 4500;
+    // Two cut-offs: turned below the middle, Bass takes the rumble out from
+    // the bottom and Treble takes the hiss out from the top.
+    const floor = ctx.createBiquadFilter();
+    floor.type = 'highpass';
+    const ceiling = ctx.createBiquadFilter();
+    ceiling.type = 'lowpass';
     const pan = ctx.createStereoPanner();
     const meter = ctx.createAnalyser();
     meter.fftSize = 2048;
     meter.smoothingTimeConstant = 0.72;
     // Loudness comes after the meter, so the display still moves with the volume down.
     const out = ctx.createGain();
-    source.connect(mix).connect(bass).connect(treble).connect(pan).connect(meter).connect(out).connect(ctx.destination);
-    engine = { ctx, mix, bass, treble, pan, meter, out, bins: new Uint8Array(meter.frequencyBinCount) };
+    source.connect(mix).connect(bass).connect(treble).connect(floor).connect(ceiling).connect(pan).connect(meter).connect(out).connect(ctx.destination);
+    engine = { ctx, mix, bass, treble, floor, ceiling, pan, meter, out, bins: new Uint8Array(meter.frequencyBinCount) };
     document.body.classList.add('metered');
     applySound();
     requestAnimationFrame(drawMeter);
@@ -207,8 +214,11 @@ function applySound() {
   hiss.setVolume(set.volume * HISS);
   if (!engine) return;
   engine.out.gain.value = set.volume;
-  engine.treble.gain.value = (set.tone - 0.5) * 24;
-  engine.bass.gain.value = (0.5 - set.tone) * 10;
+  const b = set.bass - 0.5, tr = set.treble - 0.5;
+  engine.bass.gain.value = b * (b < 0 ? 24 : 16);
+  engine.treble.gain.value = tr * (tr < 0 ? 24 : 16);
+  engine.floor.frequency.value = b < 0 ? 20 * 15 ** (-b * 2) : 20;         // 20 Hz up to 300 Hz
+  engine.ceiling.frequency.value = tr < 0 ? 20000 * 0.15 ** (-tr * 2) : 20000; // 20 kHz down to 3 kHz
   engine.pan.pan.value = (set.balance - 0.5) * 2;
   engine.mix.channelCountMode = set.mono ? 'explicit' : 'max';
   engine.mix.channelCount = set.mono ? 1 : 2;
@@ -505,7 +515,8 @@ function knob(el, start, onTurn, { centre = start, steps = 0, onRelease } = {}) 
 }
 
 knob($('knobVolume'), set.volume, (v) => { set.volume = v; localStorage.setItem('boombox-volume', v); applySound(); }, { centre: 0.8 });
-knob($('knobTone'), set.tone, (v) => { set.tone = v; applySound(); });
+knob($('knobBass'), set.bass, (v) => { set.bass = v; localStorage.setItem('boombox-bass', v); applySound(); });
+knob($('knobTreble'), set.treble, (v) => { set.treble = v; localStorage.setItem('boombox-treble', v); applySound(); });
 knob($('knobBalance'), set.balance, (v) => { set.balance = v; applySound(); });
 
 // YEAR: eleven clicks, every year and then 1980 to 1989.
