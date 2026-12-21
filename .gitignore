@@ -1,0 +1,16 @@
+/*
+!/.gitignore
+!/.nojekyll
+!/index.html
+!/manifest.json
+!/icon.png
+!/sets.json
+!/css/
+/css/*
+!/css/boombox.css
+!/js/
+/js/*
+!/js/station.js
+!/js/static.js
+!/js/papers.js
+!/img/
