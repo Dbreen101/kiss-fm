@@ -1,178 +1,148 @@
-// The boombox. It is a radio and nothing else.
+// The boombox.
 //
-// The tuner plays whatever is "on air" at this moment on the frequency the
-// needle is on. The clock decides, so you join part-way through, like a real
-// broadcast. Each day's running order is worked out from the tapes we have:
-// night shows at night, a Friday show on a Friday, a December tape in
-// December, as far as the collection allows. The YEAR knob narrows it to one
-// year; the POSITION knob moves about inside the recording that is playing.
+// The dial is a map of the recordings we have: the years 1980 to 1989 run
+// along it and every show is a mark, Internet Archive tapes on the top row
+// and Mixcloud shows on the bottom row. Point at a mark to see what it is;
+// choose it and the needle goes there and the show plays from the start.
+// The station buttons choose whose shows the dial is showing.
 
-import { longDate } from './papers.js?v=1221p';
-import { createStatic } from './static.js?v=1221p';
+import { createStatic } from './static.js?v=1222a';
 
 const $ = (id) => document.getElementById(id);
 const HOME = 987;            // 98.7, in tenths of a MHz
-const MIN = 875, MAX = 1080;
-const DAY = 86400;
-const DAY_STARTS = 5;        // the broadcast day runs 5am to 5am
-const YEARS = [0, 1980, 1981, 1982, 1983, 1984, 1985, 1986, 1987, 1988, 1989]; // 0 = every year
-const HISS = 0.12;           // how loud the hiss between stations is, against the music
+const FIRST = 1980, LAST = 1989;
+const HISS = 0.12;           // how loud the hiss between shows is, against the music
+const MONTHS = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
+const DAYS = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
 
 const data = await (await fetch('sets.json', { cache: 'no-cache' })).json();
 
 // ---------- tapes -> shows (a show can be several sides of one tape) ----------
 
-// Internet Archive tapes are plain sound files and are always on air.
-// Mixcloud shows play through Mixcloud's own player; they come on air when a
-// single year is chosen, to fill out the years the Archive is thin on.
-const stations = new Map();
-{
-  const byItem = new Map();
-  for (const t of data.sets) {
-    if (t.source !== 'archive' && t.source !== 'mixcloud') continue;
-    let show = byItem.get(t.source + t.embedId);
-    if (!show) {
-      show = {
-        id: t.embedId, source: t.source, f: Math.round(t.frequency * 10), station: t.station,
-        dj: t.dj, title: t.title.replace(/ \(\d+ of \d+\)$/, ''),
-        year: t.year, month: t.month, day: t.day, airtime: t.airtime, parts: [], length: 0,
-      };
-      byItem.set(t.source + t.embedId, show);
-      if (!stations.has(show.f)) stations.set(show.f, []);
-      stations.get(show.f).push(show);
+const stations = new Map();   // frequency -> { name, shows }
+const byId = new Map();
+for (const t of data.sets) {
+  if (t.source !== 'archive' && t.source !== 'mixcloud') continue;
+  if (t.year < FIRST || t.year > LAST) continue;
+  const key = t.source + t.embedId;
+  let show = byId.get(key);
+  if (!show) {
+    show = {
+      key, id: t.embedId, source: t.source, f: Math.round(t.frequency * 10), station: t.station,
+      dj: t.dj, title: t.title.replace(/ \(\d+ of \d+\)$/, ''),
+      year: t.year, month: t.month, day: t.day, airtime: t.airtime, parts: [], length: 0, x: 0,
+    };
+    byId.set(key, show);
+    if (!stations.has(show.f)) stations.set(show.f, { name: t.station.replace(/^W[A-Z]{3}(-FM)?\s+(?=\S)/, ''), shows: [] });
+    stations.get(show.f).shows.push(show);
+  }
+  const n = Number((t.title.match(/ \((\d+) of \d+\)$/) || [0, 1])[1]);
+  show.parts.push({ n, file: t.file, length: t.length || 1800 });
+}
+for (const show of byId.values()) {
+  show.parts.sort((a, b) => a.n - b.n);
+  show.length = show.parts.reduce((sum, p) => sum + p.length, 0);
+}
+
+// Where each show sits along the dial, from 0 to 1. A year with more shows
+// gets somewhat more room, so the marks don't pile up; within a year each row's
+// shows are spread evenly in date order.
+for (const station of stations.values()) {
+  const order = (s) => s.year * 10000 + (s.month || 13) * 100 + (s.day || 32);
+  station.shows.sort((a, b) => order(a) - order(b) || (a.source < b.source ? -1 : 1));
+  const room = [];
+  let total = 0;
+  for (let y = FIRST; y <= LAST; y++) total += room[y] = 12 + 0.5 * station.shows.filter((s) => s.year === y).length;
+  station.edges = [];
+  let from = 0;
+  for (let y = FIRST; y <= LAST; y++) {
+    const to = from + room[y] / total;
+    station.edges.push({ year: y, from, to });
+    for (const source of ['archive', 'mixcloud']) {
+      const row = station.shows.filter((s) => s.year === y && s.source === source);
+      row.forEach((s, i) => { s.x = from + ((i + 0.5) / row.length) * (to - from); });
     }
-    const n = Number((t.title.match(/ \((\d+) of \d+\)$/) || [0, 1])[1]);
-    show.parts.push({ n, file: t.file, length: t.length || 1800 });
-  }
-  for (const show of byItem.values()) {
-    show.parts.sort((a, b) => a.n - b.n);
-    show.length = show.parts.reduce((sum, p) => sum + p.length, 0);
-    Object.assign(show, slotOf(show));
+    from = to;
   }
 }
 
-// When did this show go out? From the tape's own notes where they say,
-// otherwise from what is known about the show.
-function slotOf(show) {
-  const text = `${show.dj} ${show.title}`.toLowerCase();
-  let hour = null;
-  let weekday = null;
-  if (show.airtime) hour = parseInt(show.airtime, 10);
-  else if (/morning/.test(text)) hour = 7;
-  else if (/mid-?day/.test(text)) hour = 12;
-  else if (/red alert|chillout|master ?s? ?mix|jazzy jay|pettibone|rascals|humphries|rap attack|zulu/.test(text)) hour = 21;
-
-  if (show.month && show.day) weekday = new Date(Date.UTC(show.year, show.month - 1, show.day)).getUTCDay();
-  else if (/chillout/.test(text)) weekday = 5;   // Friday nights
-  else if (/red alert/.test(text)) weekday = 6;  // Saturday nights
-  return { hour, weekday };
+function longDate(s) {
+  if (!s.month) return String(s.year);
+  if (!s.day) return `${MONTHS[s.month - 1]} ${s.year}`;
+  return `${DAYS[new Date(Date.UTC(s.year, s.month - 1, s.day)).getUTCDay()]} ${s.day} ${MONTHS[s.month - 1]} ${s.year}`;
 }
+const who = (s) => s.dj || s.title;
+const runs = (s) => (s.length >= 3600 ? `${Math.floor(s.length / 3600)}h ${String(Math.round((s.length % 3600) / 60)).padStart(2, '0')}m` : `${Math.max(1, Math.round(s.length / 60))} min`);
+const when = (s) => longDate(s) + (s.source === 'mixcloud' ? ' · Mixcloud' : '');
 
-const partOfDay = (h) => (h >= 5 && h < 10 ? 'morning' : h >= 10 && h < 18 ? 'day' : 'night');
-const nameOf = (station) => station.replace(/^W[A-Z]{3}(-FM)?\s+(?=\S)/, '');
+// The show the set opens on: an Archive tape that suits the hour, the day of
+// the week and the time of year, and a different one each day.
+function opener() {
+  const now = new Date();
+  const part = (h) => (h >= 5 && h < 10 ? 0 : h >= 10 && h < 18 ? 1 : 2);
+  const dayOfYear = (m, d) => Math.round((Date.UTC(2001, m - 1, d) - Date.UTC(2001, 0, 1)) / 864e5);
+  const chance = (text) => {
+    let h = 2166136261;
+    for (let i = 0; i < text.length; i++) h = Math.imul(h ^ text.charCodeAt(i), 16777619);
+    return ((h >>> 0) % 10000) / 10000;
+  };
+  let best = null, bestScore = -1;
+  for (const s of stations.get(HOME).shows) {
+    if (s.source !== 'archive') continue;
+    const text = `${s.dj} ${s.title}`.toLowerCase();
+    const hour = s.airtime ? parseInt(s.airtime, 10) : /morning/.test(text) ? 7 : /mid-?day/.test(text) ? 12 : 21;
+    let score = 30 * chance(s.id + now.toDateString());
+    if (part(hour) === part(now.getHours())) score += 40;
+    if (s.month && s.day && new Date(Date.UTC(s.year, s.month - 1, s.day)).getUTCDay() === now.getDay()) score += 25;
+    if (s.month) {
+      const apart = Math.abs(dayOfYear(s.month, s.day || 15) - dayOfYear(now.getMonth() + 1, now.getDate()));
+      score += 20 * (1 - Math.min(Math.min(apart, 365 - apart), 90) / 90);
+    }
+    if (score > bestScore) { best = s; bestScore = score; }
+  }
+  return best || stations.get(HOME).shows[0];
+}
 
 // ---------- the set's state ----------
 
-const audio = $('audio');
+// Two players. Most tapes go through "wired", which the tone, balance and
+// spectrum display can reach. Eight Kiss FM tapes are video-type files that
+// the Internet Archive does not let a page's sound controls read; those go
+// through "plain", where only the volume works.
+const wired = $('audio');
+const plain = new Audio();
+plain.preload = 'none';
+let audio = wired;   // whichever is in use
 const hiss = createStatic();
 const box = document.querySelector('.box');
+const number = (key, fallback) => { const v = Number(localStorage.getItem(key) ?? fallback); return isFinite(v) ? v : fallback; };
 
 const set = {
-  f: HOME,
   on: false,       // Play pressed, not stopped
   paused: false,
-  mono: false,
-  year: Number(localStorage.getItem('boombox-year')) || 0,
   only: localStorage.getItem('kiss-only') === '1',   // the "Kiss FM only" button
-  volume: Number(localStorage.getItem('boombox-volume') ?? 0.8),
-  tone: Number(localStorage.getItem('boombox-tone') ?? 1),   // 1 = everything; lower trims both ends
+  volume: number('boombox-volume', 0.8),
+  tone: number('boombox-filter', 0.5),               // 0.5 = untouched; left takes off the top, right the bottom
   balance: 0.5,
 };
-let current = null;  // { show, part } that is playing
+let sel = byId.get(localStorage.getItem('boombox-show')) || opener();   // the show the needle is on
+if (set.only && sel.f !== HOME) sel = opener();
+let current = null;  // { show, part }: what is loaded in the player
 let cloud = null;    // Mixcloud's player, while one of its shows is on
 let cloudAt = 0, cloudLength = 0;
 let loading = false;
 let failed = false;
+let stuck = false;   // Mixcloud would not start by itself
 
-const dial = () => [...stations.keys()].filter((f) => !set.only || f === HOME).sort((a, b) => a - b);
-const pool = (f) => (stations.get(f) || []).filter((s) => (set.year ? s.year === set.year : s.source === 'archive'));
-
-// ---------- the day's running order ----------
-
-function dayOfYear(month, day) {
-  return Math.round((Date.UTC(2001, month - 1, day) - Date.UTC(2001, 0, 1)) / 864e5);
-}
-
-// A steady "random" number from 0 to 1 for a show on a given day, so the
-// order differs from day to day but is the same for everyone.
-function shuffle(text) {
-  let h = 2166136261;
-  for (let i = 0; i < text.length; i++) h = Math.imul(h ^ text.charCodeAt(i), 16777619);
-  return ((h >>> 0) % 10000) / 10000;
-}
-
-function fit(show, at, dayKey) {
-  let score = 30 * shuffle(show.id + dayKey) + (show.source === 'archive' ? 10 : 0);
-  if (show.hour === null) score += 15;
-  else if (partOfDay(show.hour) === partOfDay(at.getHours())) score += 40;
-  if (show.weekday === at.getDay()) score += 25;
-  if (show.month) {
-    const apart = Math.abs(dayOfYear(show.month, show.day || 15) - dayOfYear(at.getMonth() + 1, at.getDate()));
-    score += 20 * (1 - Math.min(Math.min(apart, 365 - apart), 90) / 90);
-  }
-  return score;
-}
-
-const lineups = {};
-function lineup(f, dayStart) {
-  const key = `${f} ${set.year} ${dayStart.toDateString()}`;
-  if (lineups[key]) return lineups[key];
-  const shows = pool(f);
-  const used = new Set();
-  const out = [];
-  let t = 0;
-  while (t < DAY && shows.length) {
-    const at = new Date(dayStart.getTime() + t * 1000);
-    let best = null;
-    let bestScore = -1;
-    for (const show of shows) {
-      if (used.has(show.id)) continue;
-      const score = fit(show, at, key);
-      if (score > bestScore) { best = show; bestScore = score; }
-    }
-    if (!best) { used.clear(); continue; } // played everything: go round again
-    used.add(best.id);
-    out.push({ show: best, start: t, end: Math.min(DAY, t + best.length), at });
-    t += Math.max(best.length, 60);
-  }
-  return (lineups[key] = out);
-}
-
-// What is on a frequency at this moment: the show, which side, how far in.
-function onAir(f, now = new Date()) {
-  if (set.only && f !== HOME) return null;
-  const dayStart = new Date(now);
-  dayStart.setHours(DAY_STARTS, 0, 0, 0);
-  if (now < dayStart) dayStart.setDate(dayStart.getDate() - 1);
-  const slots = lineup(f, dayStart);
-  const t = (now - dayStart) / 1000;
-  const slot = slots.find((s) => t >= s.start && t < s.end);
-  if (!slot) return null;
-  let into = t - slot.start;
-  let part = 0;
-  const parts = slot.show.parts;
-  while (part < parts.length - 1 && into >= parts[part].length) into -= parts[part++].length;
-  return { show: slot.show, part, into };
-}
+const shows = () => stations.get(sel.f).shows;
 
 // ---------- the sound ----------
 
-// Tone, balance, mono, volume and the spectrum display work by passing the
-// sound through the browser's audio engine. This is on for every device,
-// iPad included (his choice, 2026-12-21): the page is used on screen. The
-// cost is that on an iPad or iPhone the music stops when the screen locks.
+// Tone, balance, volume and the spectrum display work by passing the sound
+// through the browser's audio engine. The cost is that on an iPad or iPhone
+// the music stops when the screen locks (his choice, 2026-12-21).
 let engine = null;
-audio.crossOrigin = 'anonymous';
+wired.crossOrigin = 'anonymous';
 
 function startEngine() {
   if (engine) return;
@@ -180,28 +150,21 @@ function startEngine() {
   if (!AC) return;
   try {
     const ctx = new AC();
-    const source = ctx.createMediaElementSource(audio);
-    const mix = ctx.createGain();
-    const bass = ctx.createBiquadFilter();
-    bass.type = 'lowshelf';
-    bass.frequency.value = 200;
-    const treble = ctx.createBiquadFilter();
-    treble.type = 'highshelf';
-    treble.frequency.value = 4500;
-    // Two cut-offs, both worked by the one Tone knob: turned down, it takes
-    // the rumble out from the bottom and the hiss out from the top together.
-    const floor = ctx.createBiquadFilter();
-    floor.type = 'highpass';
+    const source = ctx.createMediaElementSource(wired);
     const ceiling = ctx.createBiquadFilter();
     ceiling.type = 'lowpass';
+    ceiling.Q.value = 0;
+    const floor = ctx.createBiquadFilter();
+    floor.type = 'highpass';
+    floor.Q.value = 0;
     const pan = ctx.createStereoPanner();
     const meter = ctx.createAnalyser();
     meter.fftSize = 2048;
     meter.smoothingTimeConstant = 0.72;
     // Loudness comes after the meter, so the display still moves with the volume down.
     const out = ctx.createGain();
-    source.connect(mix).connect(bass).connect(treble).connect(floor).connect(ceiling).connect(pan).connect(meter).connect(out).connect(ctx.destination);
-    engine = { ctx, mix, bass, treble, floor, ceiling, pan, meter, out, bins: new Uint8Array(meter.frequencyBinCount) };
+    source.connect(ceiling).connect(floor).connect(pan).connect(meter).connect(out).connect(ctx.destination);
+    engine = { ctx, ceiling, floor, pan, meter, out, bins: new Uint8Array(meter.frequencyBinCount) };
     document.body.classList.add('metered');
     applySound();
     requestAnimationFrame(drawMeter);
@@ -209,18 +172,17 @@ function startEngine() {
 }
 
 function applySound() {
-  audio.volume = engine ? 1 : set.volume;
+  wired.volume = engine ? 1 : set.volume;
+  plain.volume = set.volume;
   hiss.setVolume(set.volume * HISS);
   if (!engine) return;
   engine.out.gain.value = set.volume;
-  const trim = 1 - set.tone;
-  engine.bass.gain.value = 0;
-  engine.treble.gain.value = 0;
-  engine.floor.frequency.value = 20 * 15 ** trim;         // 20 Hz up to 300 Hz
-  engine.ceiling.frequency.value = 20000 * 0.15 ** trim;  // 20 kHz down to 3 kHz
+  // TONE: untouched in the middle. To the left the top is taken off, down to
+  // 700 Hz; to the right the bottom is taken off, up to 1.5 kHz.
+  const turn = (set.tone - 0.5) * 2;
+  engine.ceiling.frequency.value = turn < 0 ? 20000 * (700 / 20000) ** -turn : 20000;
+  engine.floor.frequency.value = turn > 0 ? 20 * (1500 / 20) ** turn : 20;
   engine.pan.pan.value = (set.balance - 0.5) * 2;
-  engine.mix.channelCountMode = set.mono ? 'explicit' : 'max';
-  engine.mix.channelCount = set.mono ? 1 : 2;
 }
 
 // The spectrum display: 30 bands from 40 Hz to 16 kHz, spaced the way the
@@ -228,9 +190,8 @@ function applySound() {
 // band's peak and then falls.
 const BANDS = 30, ROWS = 16;
 const spectrum = { height: new Float32Array(BANDS), cap: new Float32Array(BANDS), wait: new Float32Array(BANDS), edges: null };
-let cone = 0;
 function drawMeter() {
-  const playing = set.on && !set.paused && !audio.paused;
+  const playing = set.on && !set.paused && audio === wired && !wired.paused;
   const canvas = $('spectrum');
   const ratio = Math.min(window.devicePixelRatio || 1, 2);
   const w = Math.round(canvas.clientWidth * ratio), h = Math.round(canvas.clientHeight * ratio);
@@ -272,8 +233,7 @@ function drawMeter() {
   // those bars are near the top.
   let low = 0;
   for (let b = 0; b < 6; b++) low += spectrum.height[b];
-  cone = (low / 6) ** 4;
-  box.style.setProperty('--beat', cone.toFixed(3));
+  box.style.setProperty('--beat', ((low / 6) ** 4).toFixed(3));
   requestAnimationFrame(drawMeter);
 }
 
@@ -283,11 +243,9 @@ function setLoading(on) {
   box.classList.toggle('loading', on);
 }
 
-const address = (show, part) =>
-  `https://archive.org/download/${show.id}/${encodeURIComponent(show.parts[part].file)}`;
-
 function quiet() {
-  audio.pause();
+  wired.pause();
+  plain.pause();
   cloud?.pause();
 }
 
@@ -312,8 +270,7 @@ function ejectCloud() {
 }
 
 // A Mixcloud show: their player sits under the set and we drive it.
-let stuck = false;
-async function playCloud(show, into) {
+async function playCloud(show) {
   const frame = document.createElement('iframe');
   frame.allow = 'autoplay';
   frame.title = 'Mixcloud player';
@@ -327,91 +284,65 @@ async function playCloud(show, into) {
     await widget.ready;
     if (current?.show !== show) return;
     cloud = widget;
-    let joined = into < 2;
-    widget.events.play.on(() => {
-      if (!joined) { joined = true; widget.seek(into); }   // join part-way through
-      stuck = false;
-      setLoading(false);
-      hiss.set(0);
-      draw();
-    });
+    widget.events.play.on(() => { stuck = false; setLoading(false); hiss.set(0); draw(); });
     widget.events.progress.on((at, total) => { cloudAt = at; if (total) cloudLength = total; drawPosition(); });
-    widget.events.ended.on(() => { if (set.on) tuneIn(); });
+    widget.events.ended.on(() => { if (set.on && current?.show === show) step(1); });
     widget.play();
     // Some browsers (iPad) won't let a page start Mixcloud's player by itself.
     setTimeout(() => { if (current?.show === show && loading) { stuck = true; setLoading(false); draw(); } }, 7000);
-  } catch { failed = true; setLoading(false); draw(); }
+  } catch { if (current?.show === show) { failed = true; setLoading(false); draw(); } }
 }
 
-function load(show, part, into) {
+function load(show, part = 0) {
   current = { show, part };
   setLoading(true);
   failed = false;
-  if (show.source === 'mixcloud') { audio.pause(); playCloud(show, into); return; }
-  ejectCloud();
-  audio.src = address(show, part);
-  const start = () => {
-    if (into > 1 && isFinite(audio.duration)) audio.currentTime = Math.min(into, Math.max(0, audio.duration - 2));
-    audio.play().catch(() => stop());
-  };
-  if (into > 1) audio.addEventListener('loadedmetadata', start, { once: true });
-  else start();
-  audio.load();
-}
-
-// ---------- tuning ----------
-
-function tuneIn() {
-  const now = onAir(set.f);
-  if (!now) { quiet(); ejectCloud(); current = null; setLoading(false); hiss.set(dial().includes(set.f) ? 0 : 1); draw(); return; }
   hiss.set(0);
-  load(now.show, now.part, now.into);
+  wired.pause();
+  plain.pause();
+  document.body.classList.remove('sealed');
+  if (show.source === 'mixcloud') { playCloud(show); draw(); return; }
+  ejectCloud();
+  const sealed = !/\.mp3$/i.test(show.parts[part].file);
+  audio = sealed ? plain : wired;
+  document.body.classList.toggle('sealed', sealed);
+  audio.src = `https://archive.org/download/${show.id}/${encodeURIComponent(show.parts[part].file)}`;
+  audio.load();
+  audio.play().catch((e) => { if (e.name === 'NotAllowedError') stop(); });   // the browser wants a press first
   draw();
 }
 
+// ---------- choosing a show ----------
+
+// Put the needle on a show. If the set is playing there is a moment of hiss
+// while the needle travels, then the show starts.
 let settle = null;
-function tuneTo(f, moving = false) {
-  f = Math.min(MAX, Math.max(MIN, f));
-  if (f === set.f && !moving) return;
-  set.f = f;
-  drawNeedle();
+function choose(show) {
+  if (!show) return;
+  const moved = show !== sel;
+  sel = show;
+  localStorage.setItem('boombox-show', show.key);
+  failed = false;
+  drawDial();
   draw();
-  if (!set.on) return;
-  // Off the station: hiss at once, then lock on when the needle rests.
-  if (!(current && current.show.f === f)) { quiet(); setLoading(false); hiss.set(1); }
+  if (!set.on || set.paused || (!moved && current?.show === show)) return;
+  quiet();
+  setLoading(false);
+  hiss.set(1);
   clearTimeout(settle);
-  settle = setTimeout(() => { if (set.on && !set.paused) tuneIn(); }, moving ? 350 : 200);
+  settle = setTimeout(() => { if (set.on && !set.paused && sel === show) load(show); }, 450);
 }
 
-// The needle travels along the dial to a station.
-let gliding = null;
-function glide(target, direction) {
-  clearInterval(gliding);
-  gliding = null;
-  if (target === set.f || matchMedia('(prefers-reduced-motion: reduce)').matches) { set.f = target; tuneTo(target, true); return; }
-  direction ||= target > set.f ? 1 : -1;
-  if (set.on) { quiet(); setLoading(false); hiss.set(1); }
-  gliding = setInterval(() => {
-    let f = set.f + direction * 2;
-    if (f > MAX) f = MIN;
-    if (f < MIN) f = MAX;
-    const there = direction > 0 ? set.f < target && f >= target : set.f > target && f <= target;
-    set.f = there ? target : f;
-    if (there) { clearInterval(gliding); gliding = null; tuneTo(target, true); return; }
-    drawNeedle();
-    drawReadout();
-  }, 14);
+// The next show along the dial, or the one before. Goes round at the ends.
+function step(direction) {
+  const all = shows();
+  choose(all[(all.indexOf(sel) + direction + all.length) % all.length]);
 }
 
-function seek(direction) {
-  const all = dial();
-  glide(direction > 0 ? all.find((f) => f > set.f) ?? all[0] : all.findLast((f) => f < set.f) ?? all.at(-1), direction);
-}
-
-// Let go of the dial anywhere and the needle carries on to the nearest station.
-function snap() {
-  const all = dial();
-  if (all.length) glide(all.reduce((best, f) => (Math.abs(f - set.f) < Math.abs(best - set.f) ? f : best)));
+// Another station: the needle stays as near as it can to where it was.
+function station(f) {
+  if (f === sel.f) return;
+  choose(stations.get(f).shows.reduce((best, s) => (Math.abs(s.x - sel.x) < Math.abs(best.x - sel.x) ? s : best)));
 }
 
 // ---------- the keys ----------
@@ -420,18 +351,19 @@ function play() {
   hiss.start();
   startEngine();
   engine?.ctx.resume();
-  const resume = set.on && set.paused && current;
+  const resume = set.on && set.paused && current?.show === sel;
   set.on = true;
   set.paused = false;
   if (resume && cloud) cloud.play();
-  else if (resume) audio.play().catch(() => stop());   // carry on from where it was paused
-  else tuneIn();                                   // join the broadcast where it is now
+  else if (resume) audio.play().catch(() => stop());
+  else load(sel);
   draw();
 }
 
 function stop() {
   set.on = false;
   set.paused = false;
+  clearTimeout(settle);
   quiet();
   setLoading(false);
   hiss.set(0);
@@ -442,6 +374,7 @@ function pause() {
   if (!set.on) return;
   if (set.paused) { play(); return; }
   set.paused = true;
+  clearTimeout(settle);
   quiet();
   setLoading(false);
   hiss.set(0);
@@ -451,33 +384,39 @@ function pause() {
 $('kPlay').onclick = play;
 $('kStop').onclick = stop;
 $('kPause').onclick = pause;
-$('seekDown').onclick = () => seek(-1);
-$('seekUp').onclick = () => seek(1);
-$('swMode').onclick = () => {
-  set.mono = !set.mono;
-  $('swMode').setAttribute('aria-checked', set.mono);
-  applySound();
-};
+$('seekDown').onclick = () => step(-1);
+$('seekUp').onclick = () => step(1);
 
-audio.addEventListener('playing', () => { setLoading(false); hiss.set(0); draw(); });
-audio.addEventListener('waiting', () => { if (set.on && !set.paused) setLoading(true); });
-audio.addEventListener('ended', () => {
-  if (!set.on) return;
-  if (current && current.part < current.show.parts.length - 1) load(current.show, current.part + 1, 0);
-  else tuneIn();
-});
-audio.addEventListener('error', () => { if (set.on && audio.src) { failed = true; setLoading(false); draw(); } });
+for (const player of [wired, plain]) {
+  const mine = (run) => () => { if (player === audio) run(); };
+  player.addEventListener('playing', mine(() => { setLoading(false); hiss.set(0); draw(); }));
+  player.addEventListener('waiting', mine(() => { if (set.on && !set.paused) setLoading(true); }));
+  player.addEventListener('ended', mine(() => {
+    if (!set.on || !current) return;
+    if (current.part < current.show.parts.length - 1) load(current.show, current.part + 1);
+    else step(1);
+  }));
+  player.addEventListener('error', mine(() => { if (set.on && !cloud && current) { failed = true; setLoading(false); draw(); } }));
+  player.addEventListener('timeupdate', mine(() => drawPosition()));
+  player.addEventListener('seeking', mine(() => { if (set.on && !set.paused) setLoading(true); }));
+  player.addEventListener('seeked', mine(() => { if (!player.paused && player.readyState > 2) setLoading(false); }));
+}
 
 // ---------- knobs ----------
 
 const clamp = (v) => Math.min(1, Math.max(0, v));
-function knob(el, start, onTurn, { centre = start, steps = 0, onRelease } = {}) {
+// detent: a value the knob clicks into when it comes near (the middle, say).
+function knob(el, start, onTurn, { centre = start, steps = 0, detent = null, onRelease } = {}) {
   let value = start;
   let drag = null;
-  const show = () => { el.style.transform = `rotate(${(value - 0.5) * 270}deg)`; };
+  const show = () => {
+    el.style.transform = `rotate(${(value - 0.5) * 270}deg)`;
+    el.classList.toggle('home', detent !== null && value === detent);
+  };
   const turn = (v) => {
     v = clamp(v);
     if (steps) v = Math.round(v * steps) / steps;
+    if (detent !== null && Math.abs(v - detent) < 0.045) v = detent;
     if (v === value) return;
     value = v;
     show();
@@ -514,15 +453,28 @@ function knob(el, start, onTurn, { centre = start, steps = 0, onRelease } = {}) 
 }
 
 knob($('knobVolume'), set.volume, (v) => { set.volume = v; localStorage.setItem('boombox-volume', v); applySound(); }, { centre: 0.8 });
-knob($('knobTone'), set.tone, (v) => { set.tone = v; localStorage.setItem('boombox-tone', v); applySound(); });
-knob($('knobBalance'), set.balance, (v) => { set.balance = v; applySound(); });
+knob($('knobTone'), set.tone, (v) => { set.tone = v; localStorage.setItem('boombox-filter', v); applySound(); }, { centre: 0.5, detent: 0.5 });
+knob($('knobBalance'), set.balance, (v) => { set.balance = v; applySound(); }, { centre: 0.5, detent: 0.5 });
 
-// YEAR: eleven clicks, every year and then 1980 to 1989.
-knob($('knobYear'), Math.max(0, YEARS.indexOf(set.year)) / 10, (v) => {
-  set.year = YEARS[Math.round(v * 10)];
-  localStorage.setItem('boombox-year', set.year);
-  draw();
-}, { centre: 0, steps: 10, onRelease: () => { if (set.on && !set.paused) tuneIn(); } });
+// YEAR: ten clicks, 1980 to 1989. It carries the needle to the first show
+// of that year on this station.
+const SPAN = LAST - FIRST;
+let turnedTo = null;
+const year = knob($('knobYear'), (sel.year - FIRST) / SPAN, (v) => {
+  const y = FIRST + Math.round(v * SPAN);
+  turnedTo = shows().find((s) => s.year === y) || null;
+  $('yearText').textContent = y;
+  preview(turnedTo);
+}, {
+  steps: SPAN,
+  onRelease: () => {
+    const to = turnedTo;
+    turnedTo = null;
+    preview(null);
+    if (to && to.year !== sel.year) choose(to);
+    else draw();
+  },
+});
 
 // POSITION: one sweep of the knob is the whole recording.
 const clock = (s) => {
@@ -541,52 +493,120 @@ const position = knob($('knobPos'), 0, (v) => { if (length()) $('posText').textC
 });
 function drawPosition() {
   if (position.held) return;
-  const known = current && length();
+  const known = current?.show === sel && length();
   position.set(known ? place() / length() : 0);
   $('posText').textContent = known ? clock(place()) : '';
 }
-audio.addEventListener('timeupdate', drawPosition);
-audio.addEventListener('seeking', () => { if (set.on && !set.paused) setLoading(true); });
-audio.addEventListener('seeked', () => { if (!audio.paused && audio.readyState > 2) setLoading(false); });
 
-// ---------- the tuner ----------
+// ---------- the dial ----------
 
 const band = $('band');
-function drawNeedle() {
-  const marks = $('marks');
-  $('needle').style.left = marks.offsetLeft + ((set.f - MIN) / (MAX - MIN)) * marks.clientWidth + 'px';
-  band.setAttribute('aria-valuenow', (set.f / 10).toFixed(1));
-}
-function frequencyAt(clientX) {
-  const scale = $('marks').getBoundingClientRect();
-  return Math.round(MIN + ((clientX - scale.left) / scale.width) * (MAX - MIN));
-}
-{
-  for (let mhz = 88; mhz <= 108; mhz += 4) {
-    const n = document.createElement('span');
-    n.textContent = mhz;
-    n.style.left = ((mhz * 10 - MIN) / (MAX - MIN)) * 100 + '%';
-    $('fmNums').append(n);
-  }
-  for (const f of stations.keys()) {
-    const mark = document.createElement('i');
-    if (f === HOME) mark.className = 'home';
-    mark.style.left = ((f - MIN) / (MAX - MIN)) * 100 + '%';
-    $('marks').append(mark);
-  }
-  let dragging = false;
-  band.addEventListener('pointerdown', (e) => { clearInterval(gliding); dragging = true; band.setPointerCapture(e.pointerId); tuneTo(frequencyAt(e.clientX), true); });
-  band.addEventListener('pointermove', (e) => { if (dragging) tuneTo(frequencyAt(e.clientX), true); });
-  const letGo = () => { if (dragging) { dragging = false; snap(); } };
-  band.addEventListener('pointerup', letGo);
-  band.addEventListener('pointercancel', letGo);
+const tip = $('tip');
+const rows = { archive: $('ticksArchive'), mixcloud: $('ticksCloud') };
+const marks = new Map();   // show -> its mark
+let drawn = null;          // the station the dial is showing
+let shown = null;          // the show the preview is on
 
-  // The knob on the side of the set.
+function drawDial() {
+  if (drawn !== sel.f) {
+    drawn = sel.f;
+    const station = stations.get(sel.f);
+    marks.clear();
+    for (const row of Object.values(rows)) row.replaceChildren();
+    for (const s of station.shows) {
+      const mark = document.createElement('i');
+      mark.style.left = s.x * 100 + '%';
+      rows[s.source].append(mark);
+      marks.set(s, mark);
+    }
+    $('yearNums').replaceChildren(...station.edges.map((e) => {
+      const n = document.createElement('span');
+      n.textContent = String(e.year).slice(2);
+      n.style.left = ((e.from + e.to) / 2) * 100 + '%';
+      return n;
+    }));
+    $('yearEdges').replaceChildren(...station.edges.slice(1).map((e) => {
+      const line = document.createElement('i');
+      line.style.left = e.from * 100 + '%';
+      return line;
+    }));
+  }
+  for (const [s, mark] of marks) mark.classList.toggle('at', s === sel);
+  $('needle').style.left = rows.archive.offsetLeft + sel.x * rows.archive.clientWidth + 'px';
+  band.setAttribute('aria-valuetext', `${who(sel)}, ${longDate(sel)}`);
+}
+
+// The show nearest a point on the dial: top half is the Archive row, bottom
+// half the Mixcloud row.
+function nearest(e) {
+  const scale = rows.archive.getBoundingClientRect();
+  const x = (e.clientX - scale.left) / scale.width;
+  const split = $('stripe').getBoundingClientRect();
+  const source = e.clientY < split.top + split.height / 2 ? 'archive' : 'mixcloud';
+  let from = shows().filter((s) => s.source === source);
+  if (!from.length) from = shows();
+  return from.reduce((best, s) => (Math.abs(s.x - x) < Math.abs(best.x - x) ? s : best));
+}
+
+// The little card that says what a mark is.
+function preview(show) {
+  marks.get(shown)?.classList.remove('near');
+  shown = show;
+  tip.hidden = !show;
+  if (!show) return;
+  marks.get(show)?.classList.add('near');
+  $('tipWho').textContent = who(show);
+  $('tipWhen').textContent = `${when(show)} · ${runs(show)}`;
+  const left = rows.archive.offsetLeft + show.x * rows.archive.clientWidth;
+  const half = tip.offsetWidth / 2;
+  tip.style.left = Math.min(band.clientWidth - half, Math.max(half, left)) + 'px';
+}
+
+{
+  // Mouse: point to see, click to play. Finger: one tap to see, a second tap
+  // on the same mark (or on the card) to play.
+  let dragging = false;
+  let armed = null;
+  band.addEventListener('pointerdown', (e) => {
+    if (e.target.closest('.tip')) return;
+    dragging = true;
+    band.setPointerCapture(e.pointerId);
+    if (e.pointerType === 'touch') armed = shown;
+    preview(nearest(e));
+  });
+  band.addEventListener('pointermove', (e) => {
+    if (dragging || e.pointerType !== 'touch') preview(nearest(e));
+  });
+  band.addEventListener('pointerup', (e) => {
+    if (!dragging) return;
+    dragging = false;
+    const show = nearest(e);
+    if (e.pointerType !== 'touch') { choose(show); return; }
+    tip.classList.add('touch');
+    if (show === armed) { preview(null); choose(show); }
+  });
+  band.addEventListener('pointercancel', () => { dragging = false; });
+  band.addEventListener('pointerleave', (e) => { if (!dragging && e.pointerType !== 'touch') preview(null); });
+  tip.addEventListener('click', () => { const show = shown; preview(null); choose(show); });
+  document.addEventListener('pointerdown', (e) => { if (!e.target.closest('#band, .knob, #tune')) preview(null); });
+  band.addEventListener('keydown', (e) => {
+    const way = { ArrowRight: 1, ArrowUp: 1, ArrowLeft: -1, ArrowDown: -1 }[e.key];
+    if (!way) return;
+    e.preventDefault();
+    e.stopPropagation();
+    step(way);
+  });
+
+  // The knob on the side of the set: roll it to run along the shows.
   let grip = null;
   const tune = $('tune');
-  tune.addEventListener('pointerdown', (e) => { clearInterval(gliding); grip = { y: e.clientY, from: set.f }; tune.setPointerCapture(e.pointerId); });
-  tune.addEventListener('pointermove', (e) => { if (grip) tuneTo(Math.round(grip.from + (grip.y - e.clientY) / 3), true); });
-  const drop = () => { if (grip) { grip = null; snap(); } };
+  tune.addEventListener('pointerdown', (e) => { grip = { y: e.clientY, from: shows().indexOf(sel) }; tune.setPointerCapture(e.pointerId); });
+  tune.addEventListener('pointermove', (e) => {
+    if (!grip) return;
+    const all = shows();
+    preview(all[Math.min(all.length - 1, Math.max(0, grip.from + Math.round((grip.y - e.clientY) / 7)))]);
+  });
+  const drop = () => { if (grip) { grip = null; const show = shown; preview(null); choose(show); } };
   tune.addEventListener('pointerup', drop);
   tune.addEventListener('pointercancel', drop);
 }
@@ -594,79 +614,64 @@ function frequencyAt(clientX) {
 window.addEventListener('keydown', (e) => {
   if (e.metaKey || e.ctrlKey || e.altKey || e.target.matches?.('input, select, textarea, .knob')) return;
   const keys = {
-    ArrowLeft: () => seek(-1),
-    ArrowRight: () => seek(1),
+    ArrowLeft: () => step(-1),
+    ArrowRight: () => step(1),
     ' ': () => (set.on && !set.paused ? pause() : play()),
   };
   if (!keys[e.key] || (e.key === ' ' && e.target.matches?.('button, a'))) return;
   e.preventDefault();
   keys[e.key]();
 });
-window.addEventListener('resize', drawNeedle);
+window.addEventListener('resize', drawDial);
 
 // ---------- drawing ----------
 
-const el = (tag, cls, text) => {
-  const e = document.createElement(tag);
-  if (cls) e.className = cls;
-  if (text != null) e.textContent = text;
-  return e;
-};
-
 // One button per station.
 function drawPresets() {
-  const row = $('presets');
-  row.replaceChildren();
-  for (const f of dial()) {
+  $('presets').replaceChildren(...[...stations.keys()].sort((a, b) => a - b).filter((f) => !set.only || f === HOME).map((f) => {
     const b = document.createElement('button');
+    const freq = document.createElement('b');
+    const name = document.createElement('span');
     b.dataset.f = f;
-    b.append(el('b', null, (f / 10).toFixed(1)), el('span', null, nameOf(stations.get(f)[0].station)));
-    b.onclick = () => glide(f);
-    row.append(b);
-  }
-}
-
-// The display on the set: where the needle is, whose station, who is on.
-function drawReadout() {
-  const here = dial().includes(set.f) ? stations.get(set.f)[0].station : null;
-  const show = onAir(set.f)?.show;
-  $('roFreq').textContent = (set.f / 10).toFixed(1);
-  $('roName').textContent = here ? nameOf(here) : '';
-  $('roNow').textContent = show ? (show.dj || show.title) : here ? `Nothing from ${set.year}` : '';
-  $('roDate').textContent = failed && set.on ? 'This tape is not answering'
-    : stuck && set.on ? 'Press play on the Mixcloud bar below'
-    : show ? longDate(show) + (show.source === 'mixcloud' ? ' · Mixcloud' : '') : '';
-  for (const b of $('presets').children) {
-    const f = Number(b.dataset.f);
-    b.setAttribute('aria-pressed', f === set.f);
-    b.classList.toggle('empty', !pool(f).length);
-  }
+    freq.textContent = (f / 10).toFixed(1);
+    name.textContent = stations.get(f).name;
+    b.append(freq, name);
+    b.onclick = () => station(f);
+    return b;
+  }));
 }
 
 function draw() {
   const rolling = set.on && !set.paused;
-  const show = onAir(set.f)?.show;
   $('kPlay').setAttribute('aria-pressed', set.on);
   $('kPause').setAttribute('aria-pressed', set.paused);
-  box.classList.toggle('rolling', rolling && !!show);
-  document.body.classList.toggle('on', rolling && !!show);
-  $('yearText').textContent = set.year || 'All';
-  drawReadout();
+  box.classList.toggle('rolling', rolling);
+  document.body.classList.toggle('on', rolling);
 
-  // The cassette in the door carries the show that is on.
-  $('cassette').hidden = !show;
-  if (show) {
-    $('tapeWho').textContent = show.dj || show.title;
-    $('tapeWhen').textContent = longDate(show);
+  // The display on the set: whose station, who is on, when it went out.
+  $('roFreq').textContent = (sel.f / 10).toFixed(1);
+  $('roName').textContent = stations.get(sel.f).name;
+  $('roNow').textContent = who(sel);
+  $('roDate').textContent = failed && set.on ? 'This tape is not answering'
+    : stuck && set.on ? 'Press play on the Mixcloud bar below'
+    : when(sel);
+  for (const b of $('presets').children) b.setAttribute('aria-pressed', Number(b.dataset.f) === sel.f);
+
+  if (!turnedTo) {
+    $('yearText').textContent = sel.year;
+    year.set((sel.year - FIRST) / SPAN);
   }
+  // The cassette in the door carries the show the needle is on.
+  $('tapeWho').textContent = who(sel);
+  $('tapeWhen').textContent = longDate(sel);
   drawPosition();
 
   // Lock screen and car display.
-  if (set.on && show && 'mediaSession' in navigator) {
+  if (set.on && 'mediaSession' in navigator) {
     navigator.mediaSession.metadata = new MediaMetadata({
-      title: show.dj || show.title,
-      artist: `${show.station} · ${longDate(show)}`,
-      album: show.title,
+      title: who(sel),
+      artist: `${sel.station} · ${longDate(sel)}`,
+      album: sel.title,
       artwork: [{ src: 'icon.png', sizes: '512x512', type: 'image/png' }],
     });
     navigator.mediaSession.setActionHandler('play', play);
@@ -674,24 +679,18 @@ function draw() {
   }
 }
 
-function setOnly(on) {
-  set.only = on;
-  localStorage.setItem('kiss-only', on ? '1' : '0');
-  $('only').setAttribute('aria-pressed', on);
-  box.classList.toggle('only', on);
+$('only').onclick = () => {
+  set.only = !set.only;
+  localStorage.setItem('kiss-only', set.only ? '1' : '0');
+  $('only').setAttribute('aria-pressed', set.only);
   drawPresets();
-  if (on && set.f !== HOME) glide(HOME);
+  if (set.only && sel.f !== HOME) station(HOME);
   else draw();
-}
-$('only').onclick = () => setOnly(!set.only);
+};
 $('only').setAttribute('aria-pressed', set.only);
-box.classList.toggle('only', set.only);
 
 applySound();
 drawPresets();
-drawNeedle();
+drawDial();
 draw();
-document.fonts?.ready.then(drawNeedle);
-// Keep the display honest while nobody is listening.
-setInterval(() => { if (!set.on) draw(); }, 30000);
-document.addEventListener('visibilitychange', () => { if (!document.hidden && !set.on) draw(); });
+document.fonts?.ready.then(drawDial);

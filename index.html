@@ -14,7 +14,7 @@
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500;600&family=Instrument+Serif&display=swap" rel="stylesheet">
-<link rel="stylesheet" href="css/boombox.css?v=1221p">
+<link rel="stylesheet" href="css/boombox.css?v=1222a">
 </head>
 <body>
 
@@ -27,27 +27,27 @@
   <div class="box">
     <div class="handle"><i></i></div>
 
-    <!-- the tuner, with the year and the place in the recording -->
+    <!-- the dial: the shows by year, with the year knob and the place in the recording -->
     <div class="tunerwrap">
       <div class="glass">
         <div class="dials">
           <div class="dialwrap"><span>Year</span><div class="knob small" id="knobYear" role="slider" tabindex="0" aria-label="Year"><i></i></div><b id="yearText"></b></div>
           <div class="dialwrap"><span>Position</span><div class="knob small" id="knobPos" role="slider" tabindex="0" aria-label="Position in the recording"><i></i></div><b id="posText"></b></div>
         </div>
-        <div id="band" class="band" role="slider" tabindex="0" aria-label="Tuning"
-             aria-valuemin="87.5" aria-valuemax="108" aria-valuenow="98.7">
-          <div class="bandrow"><b>FM</b><div class="nums" id="fmNums"></div><b>MHz</b></div>
-          <div class="stripe"></div>
-          <div class="bandrow dim"><b>MW</b><div class="nums mw"><span>540</span><span>600</span><span>700</span><span>800</span><span>1000</span><span>1200</span><span>1400</span><span>1600</span></div><b>kHz</b></div>
-          <div class="marks" id="marks"></div>
+        <div id="band" class="band" role="slider" tabindex="0" aria-label="Shows, 1980 to 1989">
+          <div class="bandrow"><b>19</b><div class="nums" id="yearNums"></div></div>
+          <div class="bandrow"><b>Archive</b><div class="ticks" id="ticksArchive"></div></div>
+          <div class="bandrow"><b></b><div class="stripe" id="stripe"><div id="yearEdges"></div></div></div>
+          <div class="bandrow"><b>Mixcloud</b><div class="ticks cloud" id="ticksCloud"></div></div>
           <div class="needle" id="needle"></div>
+          <button class="tip" id="tip" hidden><b id="tipWho"></b><span id="tipWhen"></span></button>
         </div>
       </div>
     </div>
 
     <!-- finding a station -->
     <div class="finder">
-      <button id="seekDown" class="skip" aria-label="Seek down"><b>◀◀</b><span>Seek</span></button>
+      <button id="seekDown" class="skip" aria-label="Show before"><b>◀◀</b><span>Seek</span></button>
       <div class="lcd">
         <div class="lcd-info" aria-live="polite">
           <div class="lcd-top"><b id="roFreq"></b><span id="roName"></span><span class="load" id="load" hidden>Loading<i></i><i></i><i></i></span></div>
@@ -56,23 +56,17 @@
         </div>
         <canvas id="spectrum" class="spectrum" aria-hidden="true"></canvas>
       </div>
-      <button id="seekUp" class="skip" aria-label="Seek up"><span>Seek</span><b>▶▶</b></button>
+      <button id="seekUp" class="skip" aria-label="Next show"><span>Seek</span><b>▶▶</b></button>
       <div id="presets" class="presets"></div>
     </div>
 
-    <!-- knobs and switches -->
+    <!-- knobs -->
     <div class="mid">
       <div class="grille"></div>
       <div class="knobs">
         <div class="knobwrap"><span>Tone</span><div class="knob" id="knobTone" role="slider" tabindex="0" aria-label="Tone"><i></i></div></div>
         <div class="knobwrap"><span>Balance</span><div class="knob" id="knobBalance" role="slider" tabindex="0" aria-label="Balance"><i></i></div></div>
-        <div class="knobwrap"><span>Volume</span><div class="knob" id="knobVolume" role="slider" tabindex="0" aria-label="Volume"><i></i></div></div>
-      </div>
-      <div class="switches">
-        <button class="sw" id="swMode" role="switch" aria-checked="false" aria-label="FM mode">
-          <span class="swname">FM mode</span><span class="slot"><i></i></span>
-          <span class="swopts"><em>Stereo</em><em>Mono</em></span>
-        </button>
+        <div class="knobwrap vol"><span>Volume</span><div class="knob" id="knobVolume" role="slider" tabindex="0" aria-label="Volume"><i></i></div></div>
       </div>
       <div class="grille"></div>
       <div class="tuneknob" id="tune" aria-hidden="true"></div>
@@ -83,7 +77,7 @@
       <div class="speaker"><i></i></div>
       <div class="deck2">
         <div class="door">
-          <div class="cassette" id="cassette" hidden>
+          <div class="cassette" id="cassette">
             <div class="tapelabel"><span id="tapeWho"></span><span id="tapeWhen"></span></div>
             <div class="tapewindow"><i class="reel"></i><i class="reel"></i></div>
           </div>
@@ -104,6 +98,6 @@
 <audio id="audio" preload="none"></audio>
 </div>
 
-<script type="module" src="js/station.js?v=1221p"></script>
+<script type="module" src="js/station.js?v=1222a"></script>
 </body>
 </html>
