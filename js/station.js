@@ -7,7 +7,7 @@
 // The two station buttons choose whose shows the dial is showing, and the
 // same shows are listed underneath the set.
 
-import { createStatic } from './static.js?v=1222c';
+import { createStatic } from './static.js?v=1222d';
 
 const $ = (id) => document.getElementById(id);
 const HOME = 987;            // 98.7, in tenths of a MHz
@@ -198,8 +198,8 @@ function imitation(b, now) {
   const t = now / 1000;
   const kick = Math.exp(-((t * 118 / 60) % 1) * 6);
   const drift = 0.5 + 0.5 * Math.sin(t * (2.1 + b * 0.37) + b * 1.7) * Math.sin(t * (0.9 + b * 0.13) + b);
-  const shape = 0.8 - 0.5 * (b / BANDS);
-  return Math.min(1, shape * (0.35 + 0.65 * drift) * (b < 6 ? 0.45 + 0.75 * kick : 0.75 + 0.25 * kick));
+  const shape = 0.95 - 0.45 * (b / BANDS);
+  return Math.min(1, shape * (0.55 + 0.45 * drift) * (b < 6 ? 0.55 + 0.6 * kick : 0.8 + 0.2 * kick));
 }
 const spectrum = { height: new Float32Array(BANDS), cap: new Float32Array(BANDS), wait: new Float32Array(BANDS), edges: null };
 function drawMeter() {
