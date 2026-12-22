@@ -7,7 +7,7 @@
 // The two station buttons choose whose shows the dial is showing, and the
 // same shows are listed underneath the set.
 
-import { createStatic } from './static.js?v=1222e';
+import { createStatic } from './static.js?v=1222g';
 
 const $ = (id) => document.getElementById(id);
 const HOME = 987;            // 98.7, in tenths of a MHz
@@ -109,7 +109,7 @@ function opener() {
 // ---------- the set's state ----------
 
 // Two players. Most tapes go through "wired", which the tone, balance and
-// spectrum display can reach. Eight Kiss FM tapes are video-type files that
+// VU meters can reach. Eight Kiss FM tapes are video-type files that
 // the Internet Archive does not let a page's sound controls read; those go
 // through "plain", where only the volume works.
 const wired = $('audio');
@@ -139,7 +139,7 @@ const shows = () => stations.get(sel.f).shows;
 
 // ---------- the sound ----------
 
-// Tone, balance, volume and the spectrum display work by passing the sound
+// Tone, balance, volume and the VU meters work by passing the sound
 // through the browser's audio engine. The cost is that on an iPad or iPhone
 // the music stops when the screen locks (his choice, 2026-12-21).
 let engine = null;
@@ -164,8 +164,13 @@ function startEngine() {
     meter.smoothingTimeConstant = 0.72;
     // Loudness comes after the meter, so the display still moves with the volume down.
     const out = ctx.createGain();
+    // One listener on each side for the two VU meters.
+    const split = ctx.createChannelSplitter(2);
+    const sides = [ctx.createAnalyser(), ctx.createAnalyser()];
+    sides.forEach((side, i) => { side.fftSize = 1024; split.connect(side, i); });
+    pan.connect(split);
     source.connect(ceiling).connect(floor).connect(pan).connect(meter).connect(out).connect(ctx.destination);
-    engine = { ctx, ceiling, floor, pan, meter, out, bins: new Uint8Array(meter.frequencyBinCount) };
+    engine = { ctx, ceiling, floor, pan, meter, out, sides, bins: new Uint8Array(meter.frequencyBinCount), wave: new Float32Array(1024) };
     document.body.classList.add('metered');
     applySound();
     requestAnimationFrame(drawMeter);
@@ -186,69 +191,147 @@ function applySound() {
   engine.pan.pan.value = (set.balance - 0.5) * 2;
 }
 
-// The spectrum display: 30 bands from 40 Hz to 16 kHz, spaced the way the
-// ear hears them, drawn as stacked blocks with a cap that hangs at each
-// band's peak and then falls.
-const BANDS = 30, ROWS = 16;
+// The two VU meters, left and right: lit cream faces, a scale from -20 to
+// +3 with the red zone above 0, and needles that swing with the weight of
+// real ones. The speaker cones are pushed by the bass.
+//
 // The page cannot hear a Mixcloud show, or the few Archive tapes that go
-// through the plain player. While one of those is playing the display is an
-// imitation: bars that move in a steady dance tempo, not the music itself.
+// through the plain player. While one of those is playing the needles and
+// cones are an imitation: a steady dance tempo, not the music itself.
 let cloudHeard = 0;   // when Mixcloud's player last reported it was moving
-function imitation(b, now) {
-  const t = now / 1000;
-  const kick = Math.exp(-((t * 118 / 60) % 1) * 6);
-  const drift = 0.5 + 0.5 * Math.sin(t * (2.1 + b * 0.37) + b * 1.7) * Math.sin(t * (0.9 + b * 0.13) + b);
-  const shape = 0.95 - 0.45 * (b / BANDS);
-  return Math.min(1, shape * (0.55 + 0.45 * drift) * (b < 6 ? 0.55 + 0.6 * kick : 0.8 + 0.2 * kick));
+const needles = [{ at: 0, speed: 0, over: 0 }, { at: 0, speed: 0, over: 0 }];
+const SCALE = [-20, -10, -7, -5, -3, -2, -1, 0, 1, 2, 3];
+const along = (db) => 10 ** (db / 20) / 10 ** (3 / 20);   // where a level sits on the scale, 0 to 1
+let lows = 0, lowBins = null, lastFrame = 0;
+
+function drawVU(g, x, y, w, h, needle, side, lit, k) {
+  const px = x + w / 2, py = y + h * 1.3, R = h * 1.02;
+  const A = Math.min(0.78, Math.asin(Math.min(1, (w / 2 - 12 * k) / R)));
+  const point = (frac, r) => { const a = -A + frac * 2 * A; return [px + r * Math.sin(a), py - r * Math.cos(a)]; };
+  g.save();
+  g.beginPath();
+  g.roundRect(x, y, w, h, 3 * k);
+  g.clip();
+  const face = g.createLinearGradient(0, y, 0, y + h);
+  face.addColorStop(0, lit ? '#fff3c9' : '#b3ab92');
+  face.addColorStop(1, lit ? '#e6cd88' : '#8f8771');
+  g.fillStyle = face;
+  g.fillRect(x, y, w, h);
+  // the scale
+  const ink = '#1b1a17', red = '#c8361a';
+  g.lineCap = 'butt';
+  g.lineWidth = 1.2 * k;
+  g.strokeStyle = ink;
+  g.beginPath();
+  g.arc(px, py, R, -Math.PI / 2 - A, -Math.PI / 2 - A + along(0) * 2 * A);
+  g.stroke();
+  g.lineWidth = 4 * k;
+  g.strokeStyle = red;
+  g.beginPath();
+  g.arc(px, py, R + 1.4 * k, -Math.PI / 2 - A + along(0) * 2 * A, -Math.PI / 2 + A);
+  g.stroke();
+  g.font = `700 ${7 * k}px 'Helvetica Neue', Arial, sans-serif`;
+  g.textAlign = 'center';
+  g.textBaseline = 'alphabetic';
+  for (const db of SCALE) {
+    const [x1, y1] = point(along(db), R), [x2, y2] = point(along(db), R + (db % 5 === 0 || db === 3 || db === -7 ? 6 : 4) * k);
+    g.strokeStyle = db > 0 ? red : ink;
+    g.lineWidth = 1.1 * k;
+    g.beginPath(); g.moveTo(x1, y1); g.lineTo(x2, y2); g.stroke();
+    if ([-20, -10, -5, -3, 0, 3].includes(db)) {
+      const [tx, ty] = point(along(db), R + 13 * k);
+      g.fillStyle = db > 0 ? red : ink;
+      g.fillText(db > 0 ? `+${db}` : String(Math.abs(db)), tx, ty + 2 * k);
+    }
+  }
+  g.fillStyle = ink;
+  g.font = `700 ${10 * k}px 'Helvetica Neue', Arial, sans-serif`;
+  g.fillText('VU', px, y + h - 9 * k);
+  g.font = `700 ${7 * k}px 'Helvetica Neue', Arial, sans-serif`;
+  g.textAlign = 'left';
+  g.fillText(side, x + 7 * k, y + h - 7 * k);
+  // the lamp that lights when it goes over
+  g.beginPath();
+  g.arc(x + w - 10 * k, y + h - 10 * k, 3 * k, 0, Math.PI * 2);
+  g.fillStyle = needle.over > 0 ? '#ff3b1f' : '#5a231a';
+  g.fill();
+  // the needle and its shadow
+  const frac = Math.max(-0.03, Math.min(1.05, needle.at));
+  for (const [dx, colour, width] of [[2 * k, 'rgba(0, 0, 0, 0.18)', 1.6 * k], [0, '#151412', 1.3 * k]]) {
+    const [nx, ny] = point(frac, R + 9 * k);
+    g.strokeStyle = colour;
+    g.lineWidth = width;
+    g.beginPath(); g.moveTo(px + dx, py); g.lineTo(nx + dx, ny + dx); g.stroke();
+  }
+  // the glass
+  const glass = g.createLinearGradient(0, y, 0, y + h);
+  glass.addColorStop(0, 'rgba(255, 255, 255, 0.28)');
+  glass.addColorStop(0.35, 'rgba(255, 255, 255, 0)');
+  glass.addColorStop(1, 'rgba(0, 0, 0, 0.16)');
+  g.fillStyle = glass;
+  g.fillRect(x, y, w, h);
+  g.restore();
+  g.strokeStyle = '#000';
+  g.lineWidth = 2 * k;
+  g.beginPath();
+  g.roundRect(x, y, w, h, 3 * k);
+  g.stroke();
 }
-const spectrum = { height: new Float32Array(BANDS), cap: new Float32Array(BANDS), wait: new Float32Array(BANDS), edges: null };
-function drawMeter() {
+
+function drawMeter(nowMs) {
+  const dt = Math.min(0.05, Math.max(0.001, (nowMs - lastFrame) / 1000));
+  lastFrame = nowMs;
   const rolling = set.on && !set.paused;
   const playing = rolling && !cloud && audio === wired && !wired.paused;
-  const now = performance.now();
-  const imitating = rolling && (cloud ? now - cloudHeard < 1500 : audio === plain && !plain.paused && current);
-  const canvas = $('spectrum');
+  const imitating = rolling && (cloud ? nowMs - cloudHeard < 1500 : audio === plain && !plain.paused && current);
+  const beat = Math.exp(-(((nowMs / 1000) * 118 / 60) % 1) * 6);
+
+  // how hard each side is playing, on the meter's own scale
+  const want = [0, 0];
+  if (playing) {
+    engine.sides.forEach((side, i) => {
+      side.getFloatTimeDomainData(engine.wave);
+      let sum = 0;
+      for (let n = 0; n < engine.wave.length; n++) sum += engine.wave[n] * engine.wave[n];
+      want[i] = Math.sqrt(sum / engine.wave.length) / 0.2 * along(0);   // 0 VU at a healthy tape level
+    });
+  } else if (imitating) {
+    const t = nowMs / 1000;
+    want[0] = 0.46 + 0.2 * beat + 0.09 * Math.sin(t * 2.3) * Math.sin(t * 0.7);
+    want[1] = 0.46 + 0.2 * beat + 0.09 * Math.sin(t * 1.9 + 1) * Math.sin(t * 0.9 + 2);
+  }
+  needles.forEach((needle, i) => {
+    needle.speed += ((want[i] - needle.at) * 260 - needle.speed * 24) * dt;
+    needle.at += needle.speed * dt;
+    needle.over = want[i] > along(0) ? 0.25 : Math.max(0, needle.over - dt);
+  });
+
+  const canvas = $('meters');
   const ratio = Math.min(window.devicePixelRatio || 1, 2);
   const w = Math.round(canvas.clientWidth * ratio), h = Math.round(canvas.clientHeight * ratio);
   if (w && h) {
     if (canvas.width !== w || canvas.height !== h) { canvas.width = w; canvas.height = h; }
     const g = canvas.getContext('2d');
     g.clearRect(0, 0, w, h);
-    if (!spectrum.edges) {
-      const hz = engine.ctx.sampleRate / engine.meter.fftSize;
-      spectrum.edges = Array.from({ length: BANDS + 1 }, (_, i) => Math.round((40 * (16000 / 40) ** (i / BANDS)) / hz));
-    }
-    if (playing) engine.meter.getByteFrequencyData(engine.bins);
-    const gap = Math.max(1, Math.round(ratio)), bw = (w + gap) / BANDS, rh = (h + gap) / ROWS;
-    for (let b = 0; b < BANDS; b++) {
-      let peak = imitating ? imitation(b, now) : 0;
-      if (playing) {
-        const from = spectrum.edges[b], to = Math.max(from + 1, spectrum.edges[b + 1]);
-        for (let i = from; i < to; i++) peak = Math.max(peak, engine.bins[i]);
-        // Recordings carry less energy up high; lift the top so it shows.
-        peak = Math.min(1, (peak / 255) ** 2.6 * (0.8 + 1.1 * (b / BANDS)));
-      }
-      spectrum.height[b] = peak > spectrum.height[b] ? peak : Math.max(0, spectrum.height[b] - 0.035);
-      if (spectrum.height[b] >= spectrum.cap[b]) { spectrum.cap[b] = spectrum.height[b]; spectrum.wait[b] = 28; }
-      else if (spectrum.wait[b] > 0) spectrum.wait[b]--;
-      else spectrum.cap[b] = Math.max(0, spectrum.cap[b] - 0.012);
-      const lit = Math.round(spectrum.height[b] * ROWS), cap = Math.round(spectrum.cap[b] * ROWS);
-      const x = Math.round(b * bw), bwPx = Math.round(bw - gap);
-      for (let r = 0; r < ROWS; r++) {
-        const y = Math.round(h - (r + 1) * rh + gap), rhPx = Math.round(rh - gap);
-        if (r < lit) g.fillStyle = r >= ROWS - 3 ? '#f4ead9' : '#f0481e';
-        else if (r === cap - 1 && cap > 0) g.fillStyle = '#f4ead9';
-        else g.fillStyle = 'rgba(244, 234, 217, 0.07)';
-        g.fillRect(x, y, bwPx, rhPx);
-      }
-    }
+    const gap = 8 * ratio, each = Math.min((w - gap) / 2, h * 2.5), left = w - each * 2 - gap;
+    drawVU(g, left + ratio, ratio, each - 2 * ratio, h - 2 * ratio, needles[0], 'L', set.on, ratio);
+    drawVU(g, left + each + gap + ratio, ratio, each - 2 * ratio, h - 2 * ratio, needles[1], 'R', set.on, ratio);
   }
-  // The speaker cones move with the display itself: the same low bars you
-  // see drive them. Barely at all at ordinary levels, properly only when
-  // those bars are near the top.
+
+  // The speaker cones: pushed by the bass (40 to 200 Hz). Barely at all at
+  // ordinary levels, properly only when the bass is strong.
   let low = 0;
-  for (let b = 0; b < 6; b++) low += spectrum.height[b];
-  box.style.setProperty('--beat', ((low / 6) ** 4).toFixed(3));
+  if (playing) {
+    if (!lowBins) {
+      const hz = engine.ctx.sampleRate / engine.meter.fftSize;
+      lowBins = [Math.round(40 / hz), Math.round(200 / hz)];
+    }
+    engine.meter.getByteFrequencyData(engine.bins);
+    for (let i = lowBins[0]; i <= lowBins[1]; i++) low = Math.max(low, engine.bins[i]);
+    low = (low / 255) ** 2.6 * 0.85;
+  } else if (imitating) low = 0.4 + 0.45 * beat;
+  lows = low > lows ? low : Math.max(0, lows - 0.035);
+  box.style.setProperty('--beat', (lows ** 4).toFixed(3));
   requestAnimationFrame(drawMeter);
 }
 
@@ -564,12 +647,19 @@ function drawList(station) {
   const call = station.shows[0].station.match(/^W[A-Z]{3}/)[0];
 
   const head = make('header');
-  const logo = make('div', 'logo');
-  logo.append(make('b', null, station.name.replace(/ FM$/, '')), make('span', null, `${freq} fm`));
+  let logo;
+  if (drawn === HOME) {            // the station's own 1981 logo, printed in one ink as on its letterhead
+    logo = make('img', 'logo');
+    logo.src = 'img/kiss-logo.png';
+    logo.alt = 'Kiss 98.7 fm';
+  } else {
+    logo = make('div', 'logo');
+    logo.append(make('b', null, station.name), make('span', null, `${freq} fm`));
+  }
   head.append(make('span', 'dated', `${FIRST} \u2013 ${LAST}`), logo);
 
   const cols = make('div', 'cols');
-  cols.append(make('span', null, 'No.'), make('span', null, 'Date'), make('span', null, 'On the air'), make('span', null, 'Runs'), make('span', null, 'From'));
+  cols.append(make('span', null, 'No.'), make('span', null, 'Date'), make('span', null, 'On the air'), make('span', null, 'Runs'), make('span', null, 'More'), make('span', null, 'From'));
 
   const out = [make('i', 'hole'), make('i', 'hole'), make('i', 'hole'), head, cols];
   let n = 0;
@@ -592,16 +682,60 @@ function drawList(station) {
       from.href = s.url;
       from.target = '_blank';
       from.rel = 'noopener';
-      row.append(pick, from);
+      const more = make('button', 'open', '+');
+      more.setAttribute('aria-label', 'More about this show');
+      more.setAttribute('aria-expanded', 'false');
+      more.onclick = () => unfold(row, s, more);
+      row.append(pick, more, from);
       rows.append(row);
       listed.set(s, row);
     }
     out.push(rows);
   }
   const foot = make('footer');
-  foot.append(make('span', null, 'New York'), make('b', null, `${call}-FM`));
+  foot.append(make('span', null, drawn === HOME ? 'RKO Radio' : 'Inner City Broadcasting'), make('b', null, `${call}-FM`));
   out.push(foot);
   $('sheet').replaceChildren(...out);
+}
+
+// What is known about a show, typed under its line: the programme, who
+// hosted and mixed, a track list, the uploader's note, a word on the DJ, New
+// York that year, and the day's headlines. Each part appears only where
+// there is a source for it (notes.json, made by scripts/notes.py).
+let notes = null;
+async function unfold(row, show, button) {
+  const open = row.querySelector('.more');
+  if (open) { open.remove(); button.textContent = '+'; button.setAttribute('aria-expanded', 'false'); return; }
+  button.textContent = '\u2013';
+  button.setAttribute('aria-expanded', 'true');
+  const more = document.createElement('div');
+  more.className = 'more';
+  row.append(more);
+  notes ??= fetch('notes.json').then((r) => r.json()).catch(() => ({ shows: {}, djs: {}, years: {} }));
+  const all = await notes;
+  const n = all.shows[show.key] || {};
+  const part = (label, fill) => {
+    const dt = document.createElement('dt'), dd = document.createElement('dd');
+    dt.textContent = label + ':';
+    fill(dd);
+    more.append(dt, dd);
+  };
+  const link = (text, url) => { const a = document.createElement('a'); a.textContent = text; a.href = url; a.target = '_blank'; a.rel = 'noopener'; return a; };
+  const lines = (dd, items) => { for (const item of items) { const p = document.createElement('p'); p.append(item); dd.append(p); } };
+  if (n.type) part('Programme', (dd) => { dd.textContent = n.type; });
+  if (n.host) part('Hosted by', (dd) => { dd.textContent = n.host; });
+  if (n.mix) part('In the mix', (dd) => { dd.textContent = n.mix; });
+  if (n.tracks) part('Track list', (dd) => lines(dd, n.tracks));
+  if (n.note) part(n.by ? `Note from ${n.by}` : "Uploader's note", (dd) => { dd.textContent = n.note; });
+  else if (n.by) part('Uploaded by', (dd) => { dd.textContent = n.by; });
+  if (n.tape) part('Tape from', (dd) => { dd.textContent = n.tape; });
+  for (const name of (show.dj || '').split(/\s*&\s*/)) {
+    const dj = all.djs[name];
+    if (dj) part(name, (dd) => { dd.append(dj.text + ' ', link('(Wikipedia)', dj.url)); });
+  }
+  if (all.years[show.year]) part(`New York, ${show.year}`, (dd) => lines(dd, all.years[show.year]));
+  if (n.paper) part('The New York Times that day', (dd) => lines(dd, n.paper.map((a) => link(a.t, a.u))));
+  if (!more.children.length) more.textContent = 'Nothing more is known about this one.';
 }
 
 // The show nearest a point on the dial: top half is the Archive row, bottom

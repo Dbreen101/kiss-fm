@@ -18,3 +18,4 @@
 /scripts/*
 !/scripts/mixcloud-kiss.py
 !/scripts/archive-kiss.py
+!/notes.json
