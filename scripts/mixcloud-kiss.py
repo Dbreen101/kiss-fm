@@ -203,7 +203,7 @@ def main():
         added += 1
 
     data["sets"].sort(key=lambda s: (s["year"], s["month"] or 0, s["day"] or 0, s["frequency"], s["title"]))
-    if not dry:
+    if not dry and added:
         SETS.write_text(json.dumps(data, indent=2, ensure_ascii=False) + "\n")
     print(f"{len(found)} uploads looked at: {added} added, {dupes} already held, {dropped} not ours"
           f"{' (dry run)' if dry else ''}")
