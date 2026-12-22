@@ -7,7 +7,7 @@
 // The two station buttons choose whose shows the dial is showing, and the
 // same shows are listed underneath the set.
 
-import { createStatic } from './static.js?v=1222d';
+import { createStatic } from './static.js?v=1222e';
 
 const $ = (id) => document.getElementById(id);
 const HOME = 987;            // 98.7, in tenths of a MHz
@@ -553,29 +553,42 @@ function drawDial() {
   band.setAttribute('aria-valuetext', `${who(sel)}, ${longDate(sel)}`);
 }
 
-// The same shows written out under the set, year by year, each with where it
-// comes from. Choosing one moves the needle; the page stays where it is.
-const listed = new Map();   // show -> its row
+// The same shows typed out under the set, on a sheet like the playlists the
+// station sent round in the 1980s. Choosing a line moves the needle; the
+// page stays where it is.
+const listed = new Map();   // show -> its line
 function drawList(station) {
   const make = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; };
   listed.clear();
-  const out = [make('h2', null, `${(drawn / 10).toFixed(1)} ${station.name}`)];
+  const freq = (drawn / 10).toFixed(1);
+  const call = station.shows[0].station.match(/^W[A-Z]{3}/)[0];
+
+  const head = make('header');
+  const logo = make('div', 'logo');
+  logo.append(make('b', null, station.name.replace(/ FM$/, '')), make('span', null, `${freq} fm`));
+  head.append(make('span', 'dated', `${FIRST} \u2013 ${LAST}`), logo);
+
+  const cols = make('div', 'cols');
+  cols.append(make('span', null, 'No.'), make('span', null, 'Date'), make('span', null, 'On the air'), make('span', null, 'Runs'), make('span', null, 'From'));
+
+  const out = [make('i', 'hole'), make('i', 'hole'), make('i', 'hole'), head, cols];
+  let n = 0;
   for (let y = FIRST; y <= LAST; y++) {
     const these = station.shows.filter((s) => s.year === y);
     if (!these.length) continue;
-    const group = make('div', 'year');
-    group.append(make('h3', null, y));
+    out.push(make('h3', null, `${y}:`));
     const rows = make('ol');
     for (const s of these) {
       const row = make('li');
       const pick = make('button');
       pick.append(
-        make('span', 'day', s.day ? `${s.day} ${MONTHS[s.month - 1]}` : s.month ? MONTHS[s.month - 1] : ''),
+        make('span', 'no', ++n),
+        make('span', 'day', s.day ? `${MONTHS[s.month - 1].slice(0, 3)} ${s.day}` : s.month ? MONTHS[s.month - 1].slice(0, 3) : ''),
         make('b', null, who(s)),
         make('span', 'runs', runs(s)),
       );
       pick.onclick = () => choose(s);
-      const from = make('a', null, s.source === 'mixcloud' ? 'Mixcloud' : 'Internet Archive');
+      const from = make('a', null, s.source === 'mixcloud' ? 'Mixcloud' : 'Archive');
       from.href = s.url;
       from.target = '_blank';
       from.rel = 'noopener';
@@ -583,10 +596,12 @@ function drawList(station) {
       rows.append(row);
       listed.set(s, row);
     }
-    group.append(rows);
-    out.push(group);
+    out.push(rows);
   }
-  $('shows').replaceChildren(...out);
+  const foot = make('footer');
+  foot.append(make('span', null, 'New York'), make('b', null, `${call}-FM`));
+  out.push(foot);
+  $('sheet').replaceChildren(...out);
 }
 
 // The show nearest a point on the dial: top half is the Archive row, bottom
