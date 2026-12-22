@@ -7,7 +7,7 @@
 // The two station buttons choose whose shows the dial is showing, and the
 // same shows are listed underneath the set.
 
-import { createStatic } from './static.js?v=1222b';
+import { createStatic } from './static.js?v=1222c';
 
 const $ = (id) => document.getElementById(id);
 const HOME = 987;            // 98.7, in tenths of a MHz
@@ -190,9 +190,23 @@ function applySound() {
 // ear hears them, drawn as stacked blocks with a cap that hangs at each
 // band's peak and then falls.
 const BANDS = 30, ROWS = 16;
+// The page cannot hear a Mixcloud show, or the few Archive tapes that go
+// through the plain player. While one of those is playing the display is an
+// imitation: bars that move in a steady dance tempo, not the music itself.
+let cloudHeard = 0;   // when Mixcloud's player last reported it was moving
+function imitation(b, now) {
+  const t = now / 1000;
+  const kick = Math.exp(-((t * 118 / 60) % 1) * 6);
+  const drift = 0.5 + 0.5 * Math.sin(t * (2.1 + b * 0.37) + b * 1.7) * Math.sin(t * (0.9 + b * 0.13) + b);
+  const shape = 0.8 - 0.5 * (b / BANDS);
+  return Math.min(1, shape * (0.35 + 0.65 * drift) * (b < 6 ? 0.45 + 0.75 * kick : 0.75 + 0.25 * kick));
+}
 const spectrum = { height: new Float32Array(BANDS), cap: new Float32Array(BANDS), wait: new Float32Array(BANDS), edges: null };
 function drawMeter() {
-  const playing = set.on && !set.paused && audio === wired && !wired.paused;
+  const rolling = set.on && !set.paused;
+  const playing = rolling && !cloud && audio === wired && !wired.paused;
+  const now = performance.now();
+  const imitating = rolling && (cloud ? now - cloudHeard < 1500 : audio === plain && !plain.paused && current);
   const canvas = $('spectrum');
   const ratio = Math.min(window.devicePixelRatio || 1, 2);
   const w = Math.round(canvas.clientWidth * ratio), h = Math.round(canvas.clientHeight * ratio);
@@ -207,7 +221,7 @@ function drawMeter() {
     if (playing) engine.meter.getByteFrequencyData(engine.bins);
     const gap = Math.max(1, Math.round(ratio)), bw = (w + gap) / BANDS, rh = (h + gap) / ROWS;
     for (let b = 0; b < BANDS; b++) {
-      let peak = 0;
+      let peak = imitating ? imitation(b, now) : 0;
       if (playing) {
         const from = spectrum.edges[b], to = Math.max(from + 1, spectrum.edges[b + 1]);
         for (let i = from; i < to; i++) peak = Math.max(peak, engine.bins[i]);
@@ -286,7 +300,7 @@ async function playCloud(show) {
     if (current?.show !== show) return;
     cloud = widget;
     widget.events.play.on(() => { stuck = false; setLoading(false); hiss.set(0); draw(); });
-    widget.events.progress.on((at, total) => { cloudAt = at; if (total) cloudLength = total; drawPosition(); });
+    widget.events.progress.on((at, total) => { if (at !== cloudAt) cloudHeard = performance.now(); cloudAt = at; if (total) cloudLength = total; drawPosition(); });
     widget.events.ended.on(() => { if (set.on && current?.show === show) step(1); });
     widget.play();
     // Some browsers (iPad) won't let a page start Mixcloud's player by itself.
