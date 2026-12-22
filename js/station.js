@@ -4,12 +4,14 @@
 // along it and every show is a mark, Internet Archive tapes on the top row
 // and Mixcloud shows on the bottom row. Point at a mark to see what it is;
 // choose it and the needle goes there and the show plays from the start.
-// The station buttons choose whose shows the dial is showing.
+// The two station buttons choose whose shows the dial is showing, and the
+// same shows are listed underneath the set.
 
-import { createStatic } from './static.js?v=1222a';
+import { createStatic } from './static.js?v=1222b';
 
 const $ = (id) => document.getElementById(id);
 const HOME = 987;            // 98.7, in tenths of a MHz
+const ON_THE_SET = [987, 1075];   // Kiss FM and WBLS; other stations in sets.json are left off
 const FIRST = 1980, LAST = 1989;
 const HISS = 0.12;           // how loud the hiss between shows is, against the music
 const MONTHS = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
@@ -24,12 +26,13 @@ const byId = new Map();
 for (const t of data.sets) {
   if (t.source !== 'archive' && t.source !== 'mixcloud') continue;
   if (t.year < FIRST || t.year > LAST) continue;
+  if (!ON_THE_SET.includes(Math.round(t.frequency * 10))) continue;
   const key = t.source + t.embedId;
   let show = byId.get(key);
   if (!show) {
     show = {
       key, id: t.embedId, source: t.source, f: Math.round(t.frequency * 10), station: t.station,
-      dj: t.dj, title: t.title.replace(/ \(\d+ of \d+\)$/, ''),
+      dj: t.dj, title: t.title.replace(/ \(\d+ of \d+\)$/, ''), url: t.url,
       year: t.year, month: t.month, day: t.day, airtime: t.airtime, parts: [], length: 0, x: 0,
     };
     byId.set(key, show);
@@ -120,13 +123,11 @@ const number = (key, fallback) => { const v = Number(localStorage.getItem(key) ?
 const set = {
   on: false,       // Play pressed, not stopped
   paused: false,
-  only: localStorage.getItem('kiss-only') === '1',   // the "Kiss FM only" button
   volume: number('boombox-volume', 0.8),
   tone: number('boombox-filter', 0.5),               // 0.5 = untouched; left takes off the top, right the bottom
   balance: 0.5,
 };
 let sel = byId.get(localStorage.getItem('boombox-show')) || opener();   // the show the needle is on
-if (set.only && sel.f !== HOME) sel = opener();
 let current = null;  // { show, part }: what is loaded in the player
 let cloud = null;    // Mixcloud's player, while one of its shows is on
 let cloudAt = 0, cloudLength = 0;
@@ -525,6 +526,7 @@ function drawDial() {
       n.style.left = ((e.from + e.to) / 2) * 100 + '%';
       return n;
     }));
+    drawList(station);
     $('yearEdges').replaceChildren(...station.edges.slice(1).map((e) => {
       const line = document.createElement('i');
       line.style.left = e.from * 100 + '%';
@@ -532,8 +534,45 @@ function drawDial() {
     }));
   }
   for (const [s, mark] of marks) mark.classList.toggle('at', s === sel);
+  for (const [s, row] of listed) row.classList.toggle('at', s === sel);
   $('needle').style.left = rows.archive.offsetLeft + sel.x * rows.archive.clientWidth + 'px';
   band.setAttribute('aria-valuetext', `${who(sel)}, ${longDate(sel)}`);
+}
+
+// The same shows written out under the set, year by year, each with where it
+// comes from. Choosing one moves the needle; the page stays where it is.
+const listed = new Map();   // show -> its row
+function drawList(station) {
+  const make = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; };
+  listed.clear();
+  const out = [make('h2', null, `${(drawn / 10).toFixed(1)} ${station.name}`)];
+  for (let y = FIRST; y <= LAST; y++) {
+    const these = station.shows.filter((s) => s.year === y);
+    if (!these.length) continue;
+    const group = make('div', 'year');
+    group.append(make('h3', null, y));
+    const rows = make('ol');
+    for (const s of these) {
+      const row = make('li');
+      const pick = make('button');
+      pick.append(
+        make('span', 'day', s.day ? `${s.day} ${MONTHS[s.month - 1]}` : s.month ? MONTHS[s.month - 1] : ''),
+        make('b', null, who(s)),
+        make('span', 'runs', runs(s)),
+      );
+      pick.onclick = () => choose(s);
+      const from = make('a', null, s.source === 'mixcloud' ? 'Mixcloud' : 'Internet Archive');
+      from.href = s.url;
+      from.target = '_blank';
+      from.rel = 'noopener';
+      row.append(pick, from);
+      rows.append(row);
+      listed.set(s, row);
+    }
+    group.append(rows);
+    out.push(group);
+  }
+  $('shows').replaceChildren(...out);
 }
 
 // The show nearest a point on the dial: top half is the Archive row, bottom
@@ -628,7 +667,7 @@ window.addEventListener('resize', drawDial);
 
 // One button per station.
 function drawPresets() {
-  $('presets').replaceChildren(...[...stations.keys()].sort((a, b) => a - b).filter((f) => !set.only || f === HOME).map((f) => {
+  $('presets').replaceChildren(...[...stations.keys()].sort((a, b) => a - b).map((f) => {
     const b = document.createElement('button');
     const freq = document.createElement('b');
     const name = document.createElement('span');
@@ -678,16 +717,6 @@ function draw() {
     navigator.mediaSession.setActionHandler('pause', pause);
   }
 }
-
-$('only').onclick = () => {
-  set.only = !set.only;
-  localStorage.setItem('kiss-only', set.only ? '1' : '0');
-  $('only').setAttribute('aria-pressed', set.only);
-  drawPresets();
-  if (set.only && sel.f !== HOME) station(HOME);
-  else draw();
-};
-$('only').setAttribute('aria-pressed', set.only);
 
 applySound();
 drawPresets();
