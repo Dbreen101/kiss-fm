@@ -142,7 +142,6 @@ body::after {
 /* Tone and Balance click into the middle; the pointer lights when they are there */
 .knob.home i { background: var(--red); }
 
-.tuneknob { position: absolute; right: -34px; top: 14px; width: 22px; height: 44px; border-radius: 0 5px 5px 0; background: repeating-linear-gradient(180deg, #d9d9d6 0 2px, #7d7d80 2px 4px); box-shadow: 0 0 0 1px #000; cursor: ns-resize; touch-action: none; }
 
 /* speakers: a chrome ring, black mesh, and a real cone behind it that the bass pushes */
 .low { display: grid; grid-template-columns: 1fr 0.92fr 1fr; gap: 12px; align-items: stretch; }
@@ -228,7 +227,7 @@ body.on:not(.metered) .speaker i { animation: thump 0.52s cubic-bezier(0.2, 0.8,
   .presets { grid-auto-flow: row; grid-template-columns: repeat(auto-fit, minmax(96px, 1fr)); }
   .presets button { padding: 13px 4px; }
   .mid { grid-template-columns: 1fr; padding: 14px 0; }
-  .mid .grille, .tuneknob { display: none; }
+  .mid .grille { display: none; }
   .knob { width: 52px; height: 52px; }
   .low { grid-template-columns: 1fr 1fr; gap: 9px; padding-top: 10px; }
   .deck2 { grid-column: 1 / -1; order: -1; }

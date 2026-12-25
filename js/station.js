@@ -7,7 +7,7 @@
 // The two station buttons choose whose shows the dial is showing, and the
 // same shows are listed underneath the set.
 
-import { createStatic } from './static.js?v=1222g';
+import { createStatic } from './static.js?v=1222i';
 
 const $ = (id) => document.getElementById(id);
 const HOME = 987;            // 98.7, in tenths of a MHz
@@ -173,7 +173,6 @@ function startEngine() {
     engine = { ctx, ceiling, floor, pan, meter, out, sides, bins: new Uint8Array(meter.frequencyBinCount), wave: new Float32Array(1024) };
     document.body.classList.add('metered');
     applySound();
-    requestAnimationFrame(drawMeter);
   } catch { engine = null; }
 }
 
@@ -282,7 +281,7 @@ function drawMeter(nowMs) {
   const dt = Math.min(0.05, Math.max(0.001, (nowMs - lastFrame) / 1000));
   lastFrame = nowMs;
   const rolling = set.on && !set.paused;
-  const playing = rolling && !cloud && audio === wired && !wired.paused;
+  const playing = engine && rolling && !cloud && audio === wired && !wired.paused;
   const imitating = rolling && (cloud ? nowMs - cloudHeard < 1500 : audio === plain && !plain.paused && current);
   const beat = Math.exp(-(((nowMs / 1000) * 118 / 60) % 1) * 6);
 
@@ -790,7 +789,7 @@ function preview(show) {
   band.addEventListener('pointercancel', () => { dragging = false; });
   band.addEventListener('pointerleave', (e) => { if (!dragging && e.pointerType !== 'touch') preview(null); });
   tip.addEventListener('click', () => { const show = shown; preview(null); choose(show); });
-  document.addEventListener('pointerdown', (e) => { if (!e.target.closest('#band, .knob, #tune')) preview(null); });
+  document.addEventListener('pointerdown', (e) => { if (!e.target.closest('#band, .knob')) preview(null); });
   band.addEventListener('keydown', (e) => {
     const way = { ArrowRight: 1, ArrowUp: 1, ArrowLeft: -1, ArrowDown: -1 }[e.key];
     if (!way) return;
@@ -798,20 +797,9 @@ function preview(show) {
     e.stopPropagation();
     step(way);
   });
-
-  // The knob on the side of the set: roll it to run along the shows.
-  let grip = null;
-  const tune = $('tune');
-  tune.addEventListener('pointerdown', (e) => { grip = { y: e.clientY, from: shows().indexOf(sel) }; tune.setPointerCapture(e.pointerId); });
-  tune.addEventListener('pointermove', (e) => {
-    if (!grip) return;
-    const all = shows();
-    preview(all[Math.min(all.length - 1, Math.max(0, grip.from + Math.round((grip.y - e.clientY) / 7)))]);
-  });
-  const drop = () => { if (grip) { grip = null; const show = shown; preview(null); choose(show); } };
-  tune.addEventListener('pointerup', drop);
-  tune.addEventListener('pointercancel', drop);
 }
+
+requestAnimationFrame(drawMeter);   // the meters are on the set from the start, unlit until it is switched on
 
 window.addEventListener('keydown', (e) => {
   if (e.metaKey || e.ctrlKey || e.altKey || e.target.matches?.('input, select, textarea, .knob')) return;
