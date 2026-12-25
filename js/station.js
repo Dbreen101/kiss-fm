@@ -7,7 +7,7 @@
 // The two station buttons choose whose shows the dial is showing, and the
 // same shows are listed underneath the set.
 
-import { createStatic } from './static.js?v=1222i';
+import { createStatic } from './static.js?v=1222j';
 
 const $ = (id) => document.getElementById(id);
 const HOME = 987;            // 98.7, in tenths of a MHz
@@ -114,6 +114,11 @@ function opener() {
 // through "plain", where only the volume works.
 const wired = $('audio');
 const plain = new Audio();
+// On an iPhone the sound is sent straight out, with nothing in between: it is
+// the only way it stays steady over AirPlay, Bluetooth and in a car, and keeps
+// playing with the screen locked. The knobs are given up for that.
+const direct = /iPhone|iPod/.test(navigator.userAgent) || new URLSearchParams(location.search).has('direct');   // ?direct asks for it on any device
+document.body.classList.toggle('direct', direct);
 plain.preload = 'none';
 let audio = wired;   // whichever is in use
 const hiss = createStatic();
@@ -400,7 +405,7 @@ function load(show, part = 0) {
   document.body.classList.remove('sealed');
   if (show.source === 'mixcloud') { playCloud(show); draw(); return; }
   ejectCloud();
-  const sealed = !/\.mp3$/i.test(show.parts[part].file);
+  const sealed = direct || !/\.mp3$/i.test(show.parts[part].file);
   audio = sealed ? plain : wired;
   document.body.classList.toggle('sealed', sealed);
   audio.src = `https://archive.org/download/${show.id}/${encodeURIComponent(show.parts[part].file)}`;
@@ -445,8 +450,7 @@ function station(f) {
 // ---------- the keys ----------
 
 function play() {
-  hiss.start();
-  startEngine();
+  if (!direct) { hiss.start(); startEngine(); }
   engine?.ctx.resume();
   const resume = set.on && set.paused && current?.show === sel;
   set.on = true;
@@ -866,6 +870,8 @@ function draw() {
     });
     navigator.mediaSession.setActionHandler('play', play);
     navigator.mediaSession.setActionHandler('pause', pause);
+    navigator.mediaSession.setActionHandler('previoustrack', () => step(-1));
+    navigator.mediaSession.setActionHandler('nexttrack', () => step(1));
   }
 }
 

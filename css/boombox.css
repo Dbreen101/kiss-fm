@@ -237,7 +237,7 @@ body.on:not(.metered) .speaker i { animation: thump 0.52s cubic-bezier(0.2, 0.8,
 @media (max-width: 760px) { .poster { background-position: center top; } }
 
 /* Controls that can't reach the sound are dimmed: all of them for a Mixcloud show, tone and balance for the few Archive tapes the page may not read */
-body.cloud .knobs, body.sealed .knobwrap:not(.vol) { opacity: 0.3; pointer-events: none; transition: opacity 0.3s; }
+body.cloud .knobs, body.direct .knobs, body.sealed .knobwrap:not(.vol) { opacity: 0.3; pointer-events: none; transition: opacity 0.3s; }
 
 /* ---------- the shows, typed on a station sheet under the set ---------- */
 

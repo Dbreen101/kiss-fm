@@ -2,7 +2,7 @@
   "name": "98.7",
   "short_name": "98.7",
   "start_url": "./index.html",
-  "display": "standalone",
+  "display": "browser",
   "background_color": "#0b0a0b",
   "theme_color": "#0b0a0b",
   "icons": [{ "src": "icon.png", "sizes": "512x512", "type": "image/png" }]
